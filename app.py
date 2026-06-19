@@ -10,6 +10,7 @@ Uso no Slack:
 
 import os
 import re
+import shutil
 import logging
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
@@ -34,23 +35,22 @@ def parsear_pedido(texto: str) -> dict | None:
     """
     texto = texto.strip()
 
-    # Extrai PID (sequência de 6-12 dígitos após "pid", "pid:", "pid=")
+    # Extrai PID — exige o marcador "pid" para evitar capturar números do nome do cliente
     pid_match = re.search(r"pid\s*[=:\s]\s*(\d{6,12})", texto, re.IGNORECASE)
-    if not pid_match:
-        # Tenta encontrar PID como número isolado no final
-        pid_match = re.search(r"\b(\d{7,12})\b", texto)
     if not pid_match:
         return None
 
     pid = pid_match.group(1)
+    if not pid.isdigit():
+        return None
     texto_sem_pid = re.sub(r"pid\s*[=:\s]?\s*\d{6,12}", "", texto, flags=re.IGNORECASE).strip()
-    texto_sem_pid = re.sub(r"\b\d{7,12}\b", "", texto_sem_pid).strip()
 
     # Extrai período — tenta capturar frases de período conhecidas
+    # IMPORTANTE: palavras exatas antes de prefixos parciais, e trimestre/semestre ancorados com \b
     PERIODOS_FIXOS = [
-        r"(?:últimos?\s*)?3\s*meses", r"(?:últimos?\s*)?6\s*meses",
-        r"(?:último\s*)?trimestre?", r"(?:último\s*)?semestre?",
         r"trimestral", r"semestral", r"anual", r"mensal",
+        r"(?:últimos?\s*)?3\s*meses", r"(?:últimos?\s*)?6\s*meses",
+        r"(?:último\s*)?trimestre\b", r"(?:último\s*)?semestre\b",
         r"último\s*m[eê]s", r"m[eê]s\s*passado",
         r"(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\s*(?:a|ao|-|até)\s*(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\s*\d{4}",
         r"(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*(?:a|ao|-|até)\s*\w+\s*\d{4}",
@@ -138,9 +138,9 @@ def handle_mention(event, say, client):
         logger.error(f"Erro ao fazer upload: {e}")
         say(f"<@{user}> ❌ Relatório gerado mas erro ao enviar o arquivo. Contate a Aninha.")
 
-    # Remove arquivo temporário
+    # Remove diretório temporário
     try:
-        os.remove(resultado["caminho_arquivo"])
+        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
     except Exception:
         pass
 
@@ -151,8 +151,8 @@ def handle_dm(event, say, client):
     """Aceita pedidos também via DM direta com o bot."""
     if event.get("channel_type") != "im":
         return
-    if event.get("bot_id"):
-        return  # ignora mensagens do próprio bot
+    if event.get("bot_id") or event.get("subtype"):
+        return  # ignora mensagens do próprio bot e edições/exclusões
 
     texto = event.get("text", "").strip()
     user = event.get("user")

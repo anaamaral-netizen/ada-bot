@@ -9,6 +9,8 @@ Responsável por:
 
 import os
 import re
+import logging
+import shutil
 import tempfile
 import calendar
 from datetime import date, datetime
@@ -17,7 +19,8 @@ from dateutil.relativedelta import relativedelta
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 from google.cloud import bigquery
-from google.oauth2 import service_account
+
+logger = logging.getLogger(__name__)
 
 
 # ── Colunas do relatório (ordem fixa) ──────────────────────────────────────
@@ -33,18 +36,12 @@ COLUNAS = [
 
 # ── Cliente BigQuery ────────────────────────────────────────────────────────
 def get_bq_client():
-    """Retorna um cliente BigQuery autenticado via service account JSON."""
-    sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
-    if sa_json:
-        import json
-        info = json.loads(sa_json)
-        creds = service_account.Credentials.from_service_account_info(
-            info,
-            scopes=["https://www.googleapis.com/auth/bigquery.readonly"]
-        )
-        return bigquery.Client(credentials=creds, project=info["project_id"])
-    # Fallback: ADC (útil para testes locais com gcloud auth)
-    return bigquery.Client()
+    """
+    Retorna cliente BigQuery via ADC (Application Default Credentials).
+    - No GKE: resolve automaticamente via Workload Identity (sem JSON).
+    - Local: usa 'gcloud auth application-default login'.
+    """
+    return bigquery.Client(project="jusbrasil-155317")
 
 
 # ── Cálculo de períodos ─────────────────────────────────────────────────────
@@ -161,7 +158,9 @@ def nome_arquivo(cliente: str, meses: list) -> str:
         nomes = [m[2] for m in meses]
         periodo_str = f"{nomes[0]}-{nomes[-1]}/{ano}"
 
-    return f"Relatório - {periodo_str} - {cliente}.xlsx"
+    nome = f"Relatório - {periodo_str} - {cliente}.xlsx"
+    # Remove separadores de path e caracteres inválidos em nomes de arquivo
+    return re.sub(r'[/\\:*?"<>|]', "-", nome)
 
 
 # ── SQL template ────────────────────────────────────────────────────────────
@@ -172,9 +171,9 @@ todos_usuarios AS (
     CAST(LINK.parent_user AS STRING) AS org_profile_id,
     CAST(LINK.user AS STRING) AS user_profile_id
   FROM `jusbrasil-155317.data_production_box_db.box_account_link` AS LINK
-  WHERE LINK.parent_user = '{pid}'
+  WHERE LINK.parent_user = @pid
   UNION ALL
-  SELECT '{pid}' AS org_profile_id, '{pid}' AS user_profile_id
+  SELECT @pid AS org_profile_id, @pid AS user_profile_id
 ),
 usuarios_info AS (
   SELECT USERS.user_profile_id, USUARIO.email
@@ -276,8 +275,10 @@ def executar_query(pid: str, data_inicio: str, data_fim: str, is_mprs: bool = Fa
     agregacao = "DIARIA" if is_mprs else "MENSAL"
     trunc = "DAY" if is_mprs else "MONTH"
 
+    if not pid or not pid.isdigit():
+        raise ValueError(f"PID inválido: {pid!r}")
+
     sql = SQL_TEMPLATE.format(
-        pid=pid,
         agregacao=agregacao,
         trunc=trunc,
         data_inicio=data_inicio,
@@ -285,7 +286,10 @@ def executar_query(pid: str, data_inicio: str, data_fim: str, is_mprs: bool = Fa
     )
 
     client = get_bq_client()
-    query_job = client.query(sql)
+    job_config = bigquery.QueryJobConfig(
+        query_parameters=[bigquery.ScalarQueryParameter("pid", "STRING", pid)]
+    )
+    query_job = client.query(sql, job_config=job_config)
     rows = []
     for row in query_job.result():
         periodo = row.Periodo.isoformat() if row.Periodo else None
@@ -335,26 +339,33 @@ def gerar_relatorio(cliente: str, pid: str, periodo: str) -> dict:
     Ponto de entrada principal.
     Retorna dict com: caminho_arquivo, nome_arquivo, n_usuarios, meses_cobertos, erro
     """
-    is_mprs = pid == os.environ.get("PID_MPRS", "")  # PID especial para agregação diária
+    if not pid or not pid.isdigit():
+        return {"erro": "PID inválido. Informe um PID numérico, ex.: `PID 12345678`."}
+
+    pid_mprs = os.environ.get("PID_MPRS", "")
+    is_mprs = bool(pid_mprs) and pid == pid_mprs  # PID especial para agregação diária
 
     try:
         meses = calcular_meses(periodo)
-    except Exception as e:
-        return {"erro": f"Não consegui interpretar o período '{periodo}': {e}"}
+    except Exception:
+        logger.exception("Erro ao calcular meses para período '%s'", periodo)
+        return {"erro": f"Não consegui interpretar o período '{periodo}'."}
 
     todas_rows = []
     for data_inicio, data_fim, _ in meses:
         try:
             rows = executar_query(pid, data_inicio, data_fim, is_mprs=is_mprs)
             todas_rows.extend(rows)
-        except Exception as e:
-            return {"erro": f"Erro ao consultar BigQuery para {data_inicio}: {e}"}
+        except Exception:
+            logger.exception("Erro ao consultar BigQuery para %s (pid=%s)", data_inicio, pid)
+            return {"erro": "Erro ao consultar os dados. A equipe foi notificada."}
 
     if not todas_rows:
         return {"erro": f"Nenhum usuário encontrado para o PID {pid}. Verifique se o PID está correto."}
 
     nome = nome_arquivo(cliente, meses)
-    caminho = os.path.join(tempfile.gettempdir(), nome)
+    tmp_dir = tempfile.mkdtemp(prefix="ada_")
+    caminho = os.path.join(tmp_dir, nome)
     gerar_xlsx(todas_rows, caminho)
 
     usuarios_unicos = len(set(r[0] for r in todas_rows if r[0]))
