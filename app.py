@@ -48,15 +48,19 @@ def parsear_pedido(texto: str) -> dict | None:
     # Extrai período — tenta capturar frases de período conhecidas
     # IMPORTANTE: palavras exatas antes de prefixos parciais, e trimestre/semestre ancorados com \b
     PERIODOS_FIXOS = [
+        # Palavras-chave exatas (primeiro, para não ser engolido por padrões genéricos)
         r"trimestral", r"semestral", r"anual", r"mensal",
-        r"(?:últimos?\s*)?3\s*meses", r"(?:últimos?\s*)?6\s*meses",
         r"(?:último\s*)?trimestre\b", r"(?:último\s*)?semestre\b",
-        r"último\s*m[eê]s", r"m[eê]s\s*passado",
+        r"último\s*m[eê]s", r"m[eê]s\s*passado", r"ultimo\s*mes",
+        r"este\s*ano", r"esse\s*ano", r"ytd", r"ano\s*(?:atual|corrente)",
+        # N meses genérico — captura "últimos 2 meses", "2 meses", "últimos 10 meses", etc.
+        r"(?:últimos?\s*)?\d+\s*m[eê]ses?",
+        # Intervalo de meses com ano: "março a maio 2026", "mar-mai 2026"
         r"(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\s*(?:a|ao|-|até)\s*(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\s*\d{4}",
         r"(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*(?:a|ao|-|até)\s*\w+\s*\d{4}",
+        # Mês específico com ano: "maio 2026", "maio/2026"
         r"(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\w*\s*[/\-]?\s*\d{4}",
         r"(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s*[/\-]?\s*\d{4}",
-        r"ytd", r"ano\s*(?:atual|corrente)",
     ]
 
     periodo = "mensal"  # padrão

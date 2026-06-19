@@ -96,19 +96,26 @@ def calcular_meses(periodo: str) -> list[tuple[str, str, str]]:
         return resultado
 
     # ── Períodos relativos ──
-    if periodo in ("mensal", "ultimo mes", "último mês", "mes passado", "mês passado"):
+    if periodo in ("mensal", "ultimo mes", "último mês", "mes passado", "mês passado", "ultimo mês"):
         return [mes_range(inicio_ultimo_mes.year, inicio_ultimo_mes.month)]
 
-    if periodo in ("trimestral", "ultimo trimestre", "últimos 3 meses"):
+    if periodo in ("trimestral", "ultimo trimestre", "último trimestre"):
         inicio = (inicio_ultimo_mes - relativedelta(months=2))
         return gerar_lista(inicio, fim_ultimo_mes)
 
-    if periodo in ("semestral", "ultimo semestre", "últimos 6 meses"):
+    if periodo in ("semestral", "ultimo semestre", "último semestre"):
         inicio = (inicio_ultimo_mes - relativedelta(months=5))
         return gerar_lista(inicio, fim_ultimo_mes)
 
-    if periodo in ("anual", "ano atual", "ano corrente", "ytd"):
+    if periodo in ("anual", "ano atual", "ano corrente", "ytd", "este ano", "esse ano"):
         inicio = date(hoje.year, 1, 1)
+        return gerar_lista(inicio, fim_ultimo_mes)
+
+    # ── N meses genérico: "últimos 2 meses", "2 meses", "últimos 10 meses" ──
+    n_match = re.search(r"(\d+)\s*m[eê]ses?", periodo)
+    if n_match:
+        n = int(n_match.group(1))
+        inicio = inicio_ultimo_mes - relativedelta(months=n - 1)
         return gerar_lista(inicio, fim_ultimo_mes)
 
     # ── Mês específico: "maio 2026", "maio/2026" ──
