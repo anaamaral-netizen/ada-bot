@@ -12,7 +12,7 @@ import os
 import re
 import shutil
 import logging
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from relatorio import gerar_relatorio
@@ -21,6 +21,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = App(token=os.environ["SLACK_BOT_TOKEN"])
+
+# Pool de threads com limite para evitar sobrecarga em picos de requisições
+_executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="ada_")
 
 
 # ── Parser de intenção ──────────────────────────────────────────────────────
@@ -185,9 +188,7 @@ def handle_mention(ack, event, say, client):
         return
 
     say(f"<@{user}> gerando relatório de *{pedido['periodo']}* para *{pedido['cliente']}* (PID {pedido['pid']})... ⏳")
-    threading.Thread(
-        target=_processar_pedido, args=(event, say, client, user, channel, pedido), daemon=True
-    ).start()
+    _executor.submit(_processar_pedido, event, say, client, user, channel, pedido)
 
 
 # ── Handler de DM ───────────────────────────────────────────────────────────
@@ -220,9 +221,7 @@ def handle_dm(ack, event, say, client):
         return
 
     say(f"Gerando *{pedido['periodo']}* para *{pedido['cliente']}* (PID {pedido['pid']})... ⏳")
-    threading.Thread(
-        target=_processar_pedido_dm, args=(event, say, client, pedido), daemon=True
-    ).start()
+    _executor.submit(_processar_pedido_dm, event, say, client, pedido)
 
 
 # ── Inicialização ───────────────────────────────────────────────────────────

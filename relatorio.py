@@ -183,7 +183,7 @@ todos_usuarios AS (
   FROM `jusbrasil-155317.data_production_box_db.box_account_link` AS LINK
   WHERE LINK.parent_user = @pid
   UNION ALL
-  SELECT @pid AS org_profile_id, @pid AS user_profile_id
+  SELECT CAST(@pid AS STRING) AS org_profile_id, CAST(@pid AS STRING) AS user_profile_id
 ),
 usuarios_info AS (
   SELECT USERS.user_profile_id, USUARIO.email
@@ -297,7 +297,8 @@ def executar_query(pid: str, data_inicio: str, data_fim: str, is_mprs: bool = Fa
 
     client = get_bq_client()
     job_config = bigquery.QueryJobConfig(
-        query_parameters=[bigquery.ScalarQueryParameter("pid", "STRING", pid)]
+        # INT64 para evitar cast implícito em toda a tabela no WHERE (melhora performance do scan)
+        query_parameters=[bigquery.ScalarQueryParameter("pid", "INT64", int(pid))]
     )
     query_job = client.query(sql, job_config=job_config)
     rows = []
