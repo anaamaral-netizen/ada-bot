@@ -357,6 +357,8 @@ def gerar_relatorio(cliente: str, pid: str, periodo: str) -> dict:
 
     try:
         meses = calcular_meses(periodo)
+    except ValueError as e:
+        return {"erro": str(e)}
     except Exception:
         logger.exception("Erro ao calcular meses para período '%s'", periodo)
         return {"erro": f"Não consegui interpretar o período '{periodo}'."}

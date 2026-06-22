@@ -84,7 +84,7 @@ def parsear_pedido(texto: str) -> dict | None:
 
 
 # ── Processamento assíncrono (evita timeout do Slack de 3s) ────────────────
-def _processar_pedido(event, say, client, user, channel, pedido):
+def _executar_pedido(say, client, user, channel, pedido):
     resultado = gerar_relatorio(
         cliente=pedido["cliente"],
         pid=pedido["pid"],
@@ -106,17 +106,19 @@ def _processar_pedido(event, say, client, user, channel, pedido):
                 f"{resultado['n_usuarios']} usuários"
             ),
         )
-    except Exception as e:
-        logger.error(f"Erro ao fazer upload: {e}")
-        say(f"<@{user}> ❌ Relatório gerado mas erro ao enviar o arquivo. Contate a Aninha.")
+    finally:
+        shutil.rmtree(os.path.dirname(resultado.get("caminho_arquivo", "")), ignore_errors=True)
 
+
+def _processar_pedido(event, say, client, user, channel, pedido):
     try:
-        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
+        _executar_pedido(say, client, user, channel, pedido)
     except Exception:
-        pass
+        logger.exception("Falha ao processar pedido (pid=%s)", pedido.get("pid"))
+        say(f"<@{user}> ❌ Erro inesperado ao gerar o relatório. A equipe foi notificada.")
 
 
-def _processar_pedido_dm(event, say, client, pedido):
+def _executar_pedido_dm(say, client, channel, pedido):
     resultado = gerar_relatorio(
         cliente=pedido["cliente"],
         pid=pedido["pid"],
@@ -127,7 +129,6 @@ def _processar_pedido_dm(event, say, client, pedido):
         say(f"❌ {resultado['erro']}")
         return
 
-    channel = event.get("channel")
     try:
         client.files_upload_v2(
             channel=channel,
@@ -139,14 +140,17 @@ def _processar_pedido_dm(event, say, client, pedido):
                 f"{resultado['n_usuarios']} usuários"
             ),
         )
-    except Exception as e:
-        logger.error(f"Erro ao fazer upload: {e}")
-        say("❌ Relatório gerado mas erro ao enviar o arquivo.")
+    finally:
+        shutil.rmtree(os.path.dirname(resultado.get("caminho_arquivo", "")), ignore_errors=True)
 
+
+def _processar_pedido_dm(event, say, client, pedido):
+    channel = event.get("channel")
     try:
-        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
+        _executar_pedido_dm(say, client, channel, pedido)
     except Exception:
-        pass
+        logger.exception("Falha ao processar pedido DM (pid=%s)", pedido.get("pid"))
+        say("❌ Erro inesperado ao gerar o relatório. A equipe foi notificada.")
 
 
 # ── Handler de menção ───────────────────────────────────────────────────────
