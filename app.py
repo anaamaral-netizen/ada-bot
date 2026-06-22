@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import logging
+import threading
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from relatorio import gerar_relatorio
@@ -82,17 +83,83 @@ def parsear_pedido(texto: str) -> dict | None:
     return {"cliente": cliente, "pid": pid, "periodo": periodo}
 
 
+# ── Processamento assíncrono (evita timeout do Slack de 3s) ────────────────
+def _processar_pedido(event, say, client, user, channel, pedido):
+    resultado = gerar_relatorio(
+        cliente=pedido["cliente"],
+        pid=pedido["pid"],
+        periodo=pedido["periodo"],
+    )
+
+    if resultado.get("erro"):
+        say(f"<@{user}> ❌ {resultado['erro']}")
+        return
+
+    try:
+        client.files_upload_v2(
+            channel=channel,
+            file=resultado["caminho_arquivo"],
+            filename=resultado["nome_arquivo"],
+            initial_comment=(
+                f"<@{user}> ✅ *{pedido['cliente']}* | {resultado['meses_cobertos']} "
+                f"{'mês' if resultado['meses_cobertos'] == 1 else 'meses'} | "
+                f"{resultado['n_usuarios']} usuários"
+            ),
+        )
+    except Exception as e:
+        logger.error(f"Erro ao fazer upload: {e}")
+        say(f"<@{user}> ❌ Relatório gerado mas erro ao enviar o arquivo. Contate a Aninha.")
+
+    try:
+        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
+    except Exception:
+        pass
+
+
+def _processar_pedido_dm(event, say, client, pedido):
+    resultado = gerar_relatorio(
+        cliente=pedido["cliente"],
+        pid=pedido["pid"],
+        periodo=pedido["periodo"],
+    )
+
+    if resultado.get("erro"):
+        say(f"❌ {resultado['erro']}")
+        return
+
+    channel = event.get("channel")
+    try:
+        client.files_upload_v2(
+            channel=channel,
+            file=resultado["caminho_arquivo"],
+            filename=resultado["nome_arquivo"],
+            initial_comment=(
+                f"✅ *{pedido['cliente']}* | {resultado['meses_cobertos']} "
+                f"{'mês' if resultado['meses_cobertos'] == 1 else 'meses'} | "
+                f"{resultado['n_usuarios']} usuários"
+            ),
+        )
+    except Exception as e:
+        logger.error(f"Erro ao fazer upload: {e}")
+        say("❌ Relatório gerado mas erro ao enviar o arquivo.")
+
+    try:
+        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
+    except Exception:
+        pass
+
+
 # ── Handler de menção ───────────────────────────────────────────────────────
 @app.event("app_mention")
-def handle_mention(event, say, client):
+def handle_mention(ack, event, say, client):
+    ack()  # responde ao Slack em <3s para evitar reenvio do evento
+
     texto = event.get("text", "")
     user = event.get("user")
     channel = event.get("channel")
 
-    # Remove a menção @ada do texto
     texto_limpo = re.sub(r"<@[A-Z0-9]+>", "", texto).strip()
 
-    # Ajuda
     if re.search(r"\b(ajuda|help|como usar|o que você faz)\b", texto_limpo, re.IGNORECASE):
         say(
             f"Oi <@{user}>! Sou a Ada, seu bot de relatórios de uso B2G/B2B. 📊\n\n"
@@ -113,54 +180,24 @@ def handle_mention(event, say, client):
         )
         return
 
-    # Confirmação de início
     say(f"<@{user}> gerando relatório de *{pedido['periodo']}* para *{pedido['cliente']}* (PID {pedido['pid']})... ⏳")
-
-    resultado = gerar_relatorio(
-        cliente=pedido["cliente"],
-        pid=pedido["pid"],
-        periodo=pedido["periodo"],
-    )
-
-    if resultado.get("erro"):
-        say(f"<@{user}> ❌ {resultado['erro']}")
-        return
-
-    # Faz upload do arquivo
-    try:
-        client.files_upload_v2(
-            channel=channel,
-            file=resultado["caminho_arquivo"],
-            filename=resultado["nome_arquivo"],
-            initial_comment=(
-                f"<@{user}> ✅ *{pedido['cliente']}* | {resultado['meses_cobertos']} "
-                f"{'mês' if resultado['meses_cobertos'] == 1 else 'meses'} | "
-                f"{resultado['n_usuarios']} usuários"
-            ),
-        )
-    except Exception as e:
-        logger.error(f"Erro ao fazer upload: {e}")
-        say(f"<@{user}> ❌ Relatório gerado mas erro ao enviar o arquivo. Contate a Aninha.")
-
-    # Remove diretório temporário
-    try:
-        shutil.rmtree(os.path.dirname(resultado["caminho_arquivo"]), ignore_errors=True)
-    except Exception:
-        pass
+    threading.Thread(
+        target=_processar_pedido, args=(event, say, client, user, channel, pedido), daemon=True
+    ).start()
 
 
 # ── Handler de DM ───────────────────────────────────────────────────────────
 @app.event("message")
-def handle_dm(event, say, client):
+def handle_dm(ack, event, say, client):
     """Aceita pedidos também via DM direta com o bot."""
+    ack()  # responde ao Slack em <3s para evitar reenvio do evento
+
     if event.get("channel_type") != "im":
         return
     if event.get("bot_id") or event.get("subtype"):
         return  # ignora mensagens do próprio bot e edições/exclusões
 
     texto = event.get("text", "").strip()
-    user = event.get("user")
-    channel = event.get("channel")
 
     if re.search(r"\b(ajuda|help|oi|olá|ola)\b", texto, re.IGNORECASE):
         say(
@@ -179,36 +216,9 @@ def handle_dm(event, say, client):
         return
 
     say(f"Gerando *{pedido['periodo']}* para *{pedido['cliente']}* (PID {pedido['pid']})... ⏳")
-
-    resultado = gerar_relatorio(
-        cliente=pedido["cliente"],
-        pid=pedido["pid"],
-        periodo=pedido["periodo"],
-    )
-
-    if resultado.get("erro"):
-        say(f"❌ {resultado['erro']}")
-        return
-
-    try:
-        client.files_upload_v2(
-            channel=channel,
-            file=resultado["caminho_arquivo"],
-            filename=resultado["nome_arquivo"],
-            initial_comment=(
-                f"✅ *{pedido['cliente']}* | {resultado['meses_cobertos']} "
-                f"{'mês' if resultado['meses_cobertos'] == 1 else 'meses'} | "
-                f"{resultado['n_usuarios']} usuários"
-            ),
-        )
-    except Exception as e:
-        logger.error(f"Erro ao fazer upload: {e}")
-        say("❌ Relatório gerado mas erro ao enviar o arquivo.")
-
-    try:
-        os.remove(resultado["caminho_arquivo"])
-    except Exception:
-        pass
+    threading.Thread(
+        target=_processar_pedido_dm, args=(event, say, client, pedido), daemon=True
+    ).start()
 
 
 # ── Inicialização ───────────────────────────────────────────────────────────

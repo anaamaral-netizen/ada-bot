@@ -18,6 +18,7 @@ from dateutil.relativedelta import relativedelta
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
 from google.cloud import bigquery
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,8 @@ def calcular_meses(periodo: str) -> list[tuple[str, str, str]]:
     n_match = re.search(r"(\d+)\s*m[eê]ses?", periodo)
     if n_match:
         n = int(n_match.group(1))
+        if not 1 <= n <= 24:
+            raise ValueError(f"Período inválido: {n} meses. Informe entre 1 e 24 meses.")
         inicio = inicio_ultimo_mes - relativedelta(months=n - 1)
         return gerar_lista(inicio, fim_ultimo_mes)
 
@@ -334,7 +337,7 @@ def gerar_xlsx(rows: list, caminho: str) -> str:
 
     col_widths = {1: 18, 2: 35, 3: 14, 4: 12}
     for col_idx in range(1, len(COLUNAS) + 1):
-        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = col_widths.get(col_idx, 14)
+        ws.column_dimensions[get_column_letter(col_idx)].width = col_widths.get(col_idx, 14)
 
     ws.freeze_panes = "A2"
     wb.save(caminho)
