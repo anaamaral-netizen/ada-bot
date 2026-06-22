@@ -97,7 +97,7 @@ def _executar_pedido(say, client, user, channel, pedido):
 
     try:
         client.files_upload_v2(
-            channel=channel,
+            channels=channel,
             file=resultado["caminho_arquivo"],
             filename=resultado["nome_arquivo"],
             initial_comment=(
@@ -131,7 +131,7 @@ def _executar_pedido_dm(say, client, channel, pedido):
 
     try:
         client.files_upload_v2(
-            channel=channel,
+            channels=channel,
             file=resultado["caminho_arquivo"],
             filename=resultado["nome_arquivo"],
             initial_comment=(
